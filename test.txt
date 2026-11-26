@@ -1,1 +1,46 @@
-nbnb
+// Sample for the main app's src/services/apiService.js: patient journey events.
+// Pairs with examples/patient_events_api.py. API_BASE_URL is the one apiService already has.
+//
+// Unlike updateCaseAnalysis today, these THROW on failure: the admin page shows
+// "Couldn't save" only when the call throws (returning a fallback string looks like success).
+
+const json = async (res) => {
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status}: ${detail}`);
+  }
+  return res.json();
+};
+
+/** [{ id, event_time, label, description }] - load into currentPatient.patientEvents
+    (database.js / getApiPatient), so the dashboard draws them. */
+export const fetchPatientEvents = async (encounter) => {
+  try {
+    return await json(await fetch(`${API_BASE_URL}/generations/${encounter}/events`));
+  } catch (error) {
+    console.error("Error fetching patient events:", error);
+    return []; // the chart just has no added events
+  }
+};
+
+/** event: { event_time: "2025-09-12T14:30:00", label, description } -> the saved event (with id). */
+export const createPatientEvent = async (encounter, event) =>
+  json(await fetch(`${API_BASE_URL}/generations/${encounter}/events`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(event),
+  }));
+
+export const updatePatientEvent = async (encounter, id, event) =>
+  json(await fetch(`${API_BASE_URL}/generations/${encounter}/events/${id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(event),
+  }));
+
+export const deletePatientEvent = async (encounter, id) =>
+  json(await fetch(`${API_BASE_URL}/generations/${encounter}/events/${id}`, { method: "DELETE" }));
+
+// In database.js, where getApiPatient builds the patient (next to the other fetches):
+//   const patientEvents = await fetchPatientEvents(encounter);
+//   return { ...patient, patientEvents };
