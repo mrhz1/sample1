@@ -1,46 +1,46 @@
-// Sample for the main app's src/services/apiService.js: patient journey events.
-// Pairs with examples/patient_events_api.py. API_BASE_URL is the one apiService already has.
-//
-// Unlike updateCaseAnalysis today, these THROW on failure: the admin page shows
-// "Couldn't save" only when the call throws (returning a fallback string looks like success).
-
-const json = async (res) => {
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status}: ${detail}`);
-  }
-  return res.json();
-};
-
-/** [{ id, event_time, label, description }] - load into currentPatient.patientEvents
-    (database.js / getApiPatient), so the dashboard draws them. */
-export const fetchPatientEvents = async (encounter) => {
-  try {
-    return await json(await fetch(`${API_BASE_URL}/generations/${encounter}/events`));
-  } catch (error) {
-    console.error("Error fetching patient events:", error);
-    return []; // the chart just has no added events
-  }
-};
-
-/** event: { event_time: "2025-09-12T14:30:00", label, description } -> the saved event (with id). */
-export const createPatientEvent = async (encounter, event) =>
-  json(await fetch(`${API_BASE_URL}/generations/${encounter}/events`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(event),
-  }));
-
-export const updatePatientEvent = async (encounter, id, event) =>
-  json(await fetch(`${API_BASE_URL}/generations/${encounter}/events/${id}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(event),
-  }));
-
-export const deletePatientEvent = async (encounter, id) =>
-  json(await fetch(`${API_BASE_URL}/generations/${encounter}/events/${id}`, { method: "DELETE" }));
-
-// In database.js, where getApiPatient builds the patient (next to the other fetches):
-//   const patientEvents = await fetchPatientEvents(encounter);
-//   return { ...patient, patientEvents };
+WITH src AS (
+    SELECT $json$PASTE_THE_WHOLE_JSON_HERE$json$::jsonb AS j
+),
+del AS (
+    DELETE FROM public.risk_quantification_outcomes
+    WHERE encounter_id = (SELECT (j->>'enc_id')::bigint FROM src)
+),
+ins AS (
+    INSERT INTO public.risk_quantification_outcomes
+        (encounter_id, patient_id, outcome_code, outcome_name, bin,
+         window_start, window_end, hours_from_enc_start, risk_score,
+         eligible_feature_count, top_k)
+    SELECT (s.j->>'enc_id')::bigint,
+           NULL,                                   -- put the patient_id here if you have it
+           o.key,
+           o.value->>'outcome_name',
+           (b->>'bin')::int,
+           (b->>'window_start')::timestamp,
+           (b->>'window_end')::timestamp,
+           (b->>'hours_from_enc_start')::double precision,
+           (b->>'risk_score')::double precision,
+           (b->>'eligible_feature_count')::int,
+           (s.j->>'top_k')::int
+    FROM src s
+    CROSS JOIN LATERAL jsonb_each(s.j->'outcomes') o
+    CROSS JOIN LATERAL jsonb_array_elements(o.value->'bins') b
+    RETURNING id, outcome_code, bin
+)
+INSERT INTO public.risk_quantification_features
+    (outcome_id, rank, feature, feature_id, source, value, unit,
+     direction, shap_value, display)
+SELECT ins.id,
+       (f->>'rank')::int,
+       f->>'feature',
+       f->>'feature_id',
+       f->>'source',
+       f->>'value',
+       f->>'unit',
+       f->>'direction',
+       (f->>'shap_value')::double precision,
+       f->>'display'
+FROM src s
+CROSS JOIN LATERAL jsonb_each(s.j->'outcomes') o
+CROSS JOIN LATERAL jsonb_array_elements(o.value->'bins') b
+CROSS JOIN LATERAL jsonb_array_elements(b->'top_features') f
+JOIN ins ON ins.outcome_code = o.key AND ins.bin = (b->>'bin')::int;
