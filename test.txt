@@ -1,46 +1,15 @@
-WITH src AS (
-    SELECT $json$PASTE_THE_WHOLE_JSON_HERE$json$::jsonb AS j
-),
-del AS (
-    DELETE FROM public.risk_quantification_outcomes
-    WHERE encounter_id = (SELECT (j->>'enc_id')::bigint FROM src)
-),
-ins AS (
-    INSERT INTO public.risk_quantification_outcomes
-        (encounter_id, patient_id, outcome_code, outcome_name, bin,
-         window_start, window_end, hours_from_enc_start, risk_score,
-         eligible_feature_count, top_k)
-    SELECT (s.j->>'enc_id')::bigint,
-           NULL,                                   -- put the patient_id here if you have it
-           o.key,
-           o.value->>'outcome_name',
-           (b->>'bin')::int,
-           (b->>'window_start')::timestamp,
-           (b->>'window_end')::timestamp,
-           (b->>'hours_from_enc_start')::double precision,
-           (b->>'risk_score')::double precision,
-           (b->>'eligible_feature_count')::int,
-           (s.j->>'top_k')::int
-    FROM src s
-    CROSS JOIN LATERAL jsonb_each(s.j->'outcomes') o
-    CROSS JOIN LATERAL jsonb_array_elements(o.value->'bins') b
-    RETURNING id, outcome_code, bin
-)
-INSERT INTO public.risk_quantification_features
-    (outcome_id, rank, feature, feature_id, source, value, unit,
-     direction, shap_value, display)
-SELECT ins.id,
-       (f->>'rank')::int,
-       f->>'feature',
-       f->>'feature_id',
-       f->>'source',
-       f->>'value',
-       f->>'unit',
-       f->>'direction',
-       (f->>'shap_value')::double precision,
-       f->>'display'
-FROM src s
-CROSS JOIN LATERAL jsonb_each(s.j->'outcomes') o
-CROSS JOIN LATERAL jsonb_array_elements(o.value->'bins') b
-CROSS JOIN LATERAL jsonb_array_elements(b->'top_features') f
-JOIN ins ON ins.outcome_code = o.key AND ins.bin = (b->>'bin')::int;
+python - <<'EOF'
+import csv, glob, re
+f = glob.glob('ccsdb_reload/*.csv')[0]
+for enc in ('utf-8-sig', 'cp1252'):
+    try:
+        rows = list(csv.DictReader(open(f, encoding=enc, newline=''))); break
+    except UnicodeDecodeError:
+        pass
+col = [k for k in rows[0] if re.sub(r'[^a-z0-9]+', '_', k.lower()).strip('_') == 'op_date'][0]
+v = [r[col].strip() for r in rows if r[col].strip()]
+print(len(rows), 'rows; samples:', v[:5])
+m = [re.match(r'(\d+)[/.-](\d+)', x) for x in v]
+print('first number > 12:', sum(1 for x in m if x and int(x.group(1)) > 12))
+print('second number > 12:', sum(1 for x in m if x and int(x.group(2)) > 12))
+EOF
