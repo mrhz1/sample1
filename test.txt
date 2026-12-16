@@ -1,19 +1,13 @@
-FILES=(
-  ccsdb_reload/Allops2018*.csv
-  ccsdb_reload/AllOperationsFeb1-Dec31*.xlsx
-  ccsdb_reload/AllOperationsJanuary2026*.xlsx
-  "ccsdb_reload/AllOperations Feb 1 - March 6"*.xlsx
-  "ccsdb_reload/All Operations March 6-22"*.xlsx
-  "ccsdb_reload/AllOperations March 23"*.xlsx
-  "ccsdb_reload/AllOperations April 3 "*.xlsx
-  "ccsdb_reload/AllOperationsApril 18-30"*.xlsx
-  "ccsdb_reload/AllOperations May 1-20"*.xlsx
-  "ccsdb_reload/AllOperations May 21"*.xlsx
-  "ccsdb_reload/June 2026"*.xlsx
-  "ccsdb_reload/July 2026"*.xlsx
-  ccsdb_reload/August2026*.xlsx
-  "ccsdb_reload/September 2026"*.xlsx
-  "ccsdb_reload/October 2026"*.xlsx
-  "ccsdb_reload/November 2026"*.xlsx
-)
-printf '%s\n' "${FILES[@]}"; echo "count: ${#FILES[@]}"
+SELECT count(*)                              AS rows,
+       count(*) FILTER (WHERE mrn IS NULL)   AS no_mrn,
+       min(op_date)                          AS first_op,
+       max(op_date)                          AS last_op,
+       count(DISTINCT mrn)                   AS patients
+FROM public.ccsdb_pr;
+
+
+SELECT count(*)                                AS rows,
+       count(*) FILTER (WHERE mrn IS NULL)     AS no_mrn,
+       min(op_date)                            AS first_op,
+       max(op_date)                            AS last_op
+FROM public.ccsdb_pr_backup_20261216;
