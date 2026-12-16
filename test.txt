@@ -1,24 +1,12 @@
 WITH old AS (SELECT * FROM public.ccsdb_pr_backup_20261216),
      new AS (SELECT * FROM public.ccsdb_pr WHERE op_date <= '2026-04-30')
-SELECT
-  (SELECT count(*) FROM old)                                              AS old_rows,
-  (SELECT count(DISTINCT (mrn, op_date, lower(primary_operation))) FROM old) AS old_distinct_surgeries,
-  (SELECT count(*) FROM new)                                              AS new_rows_until_apr30,
-  (SELECT count(*) FROM old o WHERE NOT EXISTS (
-      SELECT 1 FROM new n WHERE n.mrn = o.mrn AND n.op_date = o.op_date
-        AND lower(n.primary_operation) = lower(o.primary_operation)))     AS in_old_not_new,
-  (SELECT count(*) FROM new n WHERE NOT EXISTS (
-      SELECT 1 FROM old o WHERE o.mrn = n.mrn AND o.op_date = n.op_date
-        AND lower(o.primary_operation) = lower(n.primary_operation)))     AS in_new_not_old;
-
-
-WITH o AS (SELECT date_trunc('month', op_date)::date AS month, count(*) AS old_rows
-           FROM public.ccsdb_pr_backup_20261216 GROUP BY 1),
-     n AS (SELECT date_trunc('month', op_date)::date AS month, count(*) AS new_rows
-           FROM public.ccsdb_pr GROUP BY 1)
-SELECT coalesce(n.month, o.month)                        AS month,
-       coalesce(o.old_rows, 0)                           AS old_rows,
-       coalesce(n.new_rows, 0)                           AS new_rows,
-       coalesce(n.new_rows, 0) - coalesce(o.old_rows, 0) AS difference
-FROM n FULL JOIN o ON n.month = o.month
-ORDER BY 1;
+SELECT o.mrn, o.op_date,
+       '[' || o.primary_operation || ']' AS old_operation,
+       '[' || n.primary_operation || ']' AS new_operation
+FROM old o
+LEFT JOIN new n ON n.mrn = o.mrn AND n.op_date = o.op_date
+WHERE NOT EXISTS (SELECT 1 FROM new x
+                  WHERE x.mrn = o.mrn AND x.op_date = o.op_date
+                    AND lower(x.primary_operation) = lower(o.primary_operation))
+ORDER BY o.op_date
+LIMIT 50;
