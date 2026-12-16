@@ -1,12 +1,48 @@
-WITH old AS (SELECT * FROM public.ccsdb_pr_backup_20261216),
-     new AS (SELECT * FROM public.ccsdb_pr WHERE op_date <= '2026-04-30')
-SELECT o.mrn, o.op_date,
-       '[' || o.primary_operation || ']' AS old_operation,
-       '[' || n.primary_operation || ']' AS new_operation
-FROM old o
-LEFT JOIN new n ON n.mrn = o.mrn AND n.op_date = o.op_date
-WHERE NOT EXISTS (SELECT 1 FROM new x
-                  WHERE x.mrn = o.mrn AND x.op_date = o.op_date
-                    AND lower(x.primary_operation) = lower(o.primary_operation))
-ORDER BY o.op_date
-LIMIT 50;
+CREATE TABLE public.casesummary_backup_20261216 AS
+SELECT * FROM public.casesummary;
+
+WITH map AS (
+  SELECT DISTINCT b.record_hash AS old_hash, n.record_hash AS new_hash
+  FROM public.ccsdb_pr_backup_20261216 b
+  JOIN public.ccsdb_pr n
+    ON n.mrn = b.mrn AND n.op_date = b.op_date
+   AND lower(n.primary_operation)
+     = lower(regexp_replace(trim(b.primary_operation), '\s+', ' ', 'g'))
+),
+moved AS (
+  SELECT p.queryid, p.axis, p.record_hash, m.new_hash,
+         coalesce(m.new_hash, p.record_hash) AS final_hash
+  FROM public.casesummary p
+  LEFT JOIN map m ON m.old_hash = p.record_hash
+)
+SELECT count(*)                                              AS rows,
+       count(DISTINCT record_hash)                           AS distinct_old_hashes,
+       count(*) FILTER (WHERE new_hash IS NOT NULL)          AS will_be_mapped,
+       count(*) FILTER (WHERE new_hash IS NULL)              AS cannot_be_mapped,
+       (SELECT count(*) FROM (SELECT queryid, axis, final_hash FROM moved
+                              GROUP BY 1, 2, 3 HAVING count(*) > 1) x) AS key_collisions
+FROM moved;
+
+BEGIN;
+
+WITH map AS (
+  SELECT DISTINCT b.record_hash AS old_hash, n.record_hash AS new_hash
+  FROM public.ccsdb_pr_backup_20261216 b
+  JOIN public.ccsdb_pr n
+    ON n.mrn = b.mrn AND n.op_date = b.op_date
+   AND lower(n.primary_operation)
+     = lower(regexp_replace(trim(b.primary_operation), '\s+', ' ', 'g'))
+)
+UPDATE public.casesummary p
+SET record_hash = m.new_hash
+FROM map m
+WHERE p.record_hash = m.old_hash;
+
+-- "UPDATE n" should equal will_be_mapped from step 2 -> COMMIT;  otherwise -> ROLLBACK;
+
+
+SELECT table_schema, table_name
+FROM information_schema.columns
+WHERE column_name = 'record_hash'
+  AND table_name NOT LIKE '%backup%'
+ORDER BY 1, 2;
