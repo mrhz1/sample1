@@ -1,15 +1,35 @@
-python - <<'EOF'
-import csv, glob, re
-f = glob.glob('ccsdb_reload/*.csv')[0]
-for enc in ('utf-8-sig', 'cp1252'):
-    try:
-        rows = list(csv.DictReader(open(f, encoding=enc, newline=''))); break
-    except UnicodeDecodeError:
-        pass
-col = [k for k in rows[0] if re.sub(r'[^a-z0-9]+', '_', k.lower()).strip('_') == 'op_date'][0]
-v = [r[col].strip() for r in rows if r[col].strip()]
-print(len(rows), 'rows; samples:', v[:5])
-m = [re.match(r'(\d+)[/.-](\d+)', x) for x in v]
-print('first number > 12:', sum(1 for x in m if x and int(x.group(1)) > 12))
-print('second number > 12:', sum(1 for x in m if x and int(x.group(2)) > 12))
-EOF
+BEGIN;
+
+-- 1. Empty the table (backups already taken)
+TRUNCATE TABLE public.ccsdb_pr;
+
+-- 2. Add the 7 new columns
+ALTER TABLE public.ccsdb_pr
+  ADD COLUMN IF NOT EXISTS follow_up_centre varchar(100),
+  ADD COLUMN IF NOT EXISTS length_of_stay   integer,
+  ADD COLUMN IF NOT EXISTS other_surgeons   text,
+  ADD COLUMN IF NOT EXISTS ischemic_mins    integer,
+  ADD COLUMN IF NOT EXISTS circ_arrest_mins integer,
+  ADD COLUMN IF NOT EXISTS referral_centre  varchar(100),
+  ADD COLUMN IF NOT EXISTS rachs_category   varchar(50);
+
+-- 3. Remove the old rule: "record_hash must be unique"
+DROP INDEX IF EXISTS public.ccsdb_pr_record_hash_uq;
+
+-- 4. Add the new rule: one row per MRN + Op Date + Primary Operation
+CREATE UNIQUE INDEX IF NOT EXISTS ccsdb_pr_surgery_key
+  ON public.ccsdb_pr (mrn, op_date, lower(primary_operation));
+
+COMMIT;
+
+
+
+SELECT count(*) AS rows FROM public.ccsdb_pr;
+
+SELECT column_name FROM information_schema.columns
+WHERE table_schema = 'public' AND table_name = 'ccsdb_pr'
+  AND column_name IN ('follow_up_centre','length_of_stay','other_surgeons',
+                      'ischemic_mins','circ_arrest_mins','referral_centre','rachs_category');
+
+SELECT indexname, indexdef FROM pg_indexes
+WHERE schemaname = 'public' AND tablename = 'ccsdb_pr';
